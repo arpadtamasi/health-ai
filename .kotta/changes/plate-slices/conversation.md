@@ -38,3 +38,13 @@ Kézzel írt kivonat.
 > Ahogy logikus
 
 **Ágens:** értelmezés: a hús széle sült kéreg (a zsírcsík a fehérje harmadában zsírt sugallna), az olajé fényes perem, a cukoré sima; előnézet mellékelve.
+
+## Kapu
+
+### J2 · 2026-11-27
+
+**Ágens:** harmadonként egy szelet (hús, cukor, olívaolaj), sávok bejegyzésenként, éles él, túllépésnél a szelet túllóg a peremen. Jóváhagyod?
+
+**Ember:**
+
+> Nem
