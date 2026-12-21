@@ -1,5 +1,5 @@
 import type {
-  AllowEntry, AppPrefs, AppSettings, ChatRecord, Entry, AuthCode, AuthRequest, ClientRecord, FeedbackRecord, Grant, IntentRecord, ReconnectNonce, RefreshToken, Store,
+  AllowEntry, AppPrefs, AppSettings, ChatImage, ChatRecord, Entry, AuthCode, AuthRequest, ClientRecord, FeedbackRecord, Grant, IntentRecord, ReconnectNonce, RefreshToken, Store,
   TimeRange, User,
 } from "./types.js";
 
@@ -20,6 +20,7 @@ export class MemoryStore implements Store {
   readonly appPrefs = new Map<string, AppPrefs>();
   readonly entries = new Map<string, Entry>();
   readonly chat = new Map<string, ChatRecord>();
+  readonly chatImages = new Map<string, ChatImage>();
 
   allow(email: string, owner = false): void {
     this.allowList.set(email.toLowerCase(), { email: email.toLowerCase(), owner });
@@ -106,8 +107,11 @@ export class MemoryStore implements Store {
   async deleteAllChat(userId: string) {
     const gone = [...this.chat.keys()].filter((k) => k.startsWith(`${userId}|`));
     for (const k of gone) this.chat.delete(k);
+    for (const k of [...this.chatImages.keys()]) if (k.startsWith(`${userId}|`)) this.chatImages.delete(k);
     return gone.length;
   }
+  async putChatImage(i: ChatImage) { this.chatImages.set(`${i.userId}|${i.id}`, i); }
+  async getChatImage(userId: string, id: string) { return this.chatImages.get(`${userId}|${id}`); }
 
   async getAppPrefs(userId: string) { return this.appPrefs.get(userId); }
   async putAppPrefs(p: AppPrefs) { this.appPrefs.set(p.userId, p); }
@@ -124,6 +128,7 @@ export class MemoryStore implements Store {
     this.appPrefs.delete(userId);
     for (const k of [...this.entries.keys()]) if (k.startsWith(`${userId}|`)) this.entries.delete(k);
     for (const k of [...this.chat.keys()]) if (k.startsWith(`${userId}|`)) this.chat.delete(k);
+    for (const k of [...this.chatImages.keys()]) if (k.startsWith(`${userId}|`)) this.chatImages.delete(k);
     for (const k of [...this.tokenUsage.keys()]) if (k.startsWith(`${userId}|`)) this.tokenUsage.delete(k);
     this.users.delete(userId);
     for (const [k, g] of this.grants) if (g.userId === userId) this.grants.delete(k);

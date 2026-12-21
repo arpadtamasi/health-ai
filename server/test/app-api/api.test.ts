@@ -604,26 +604,50 @@ describe("the chat is kept during the test", () => {
     expect((await t.http.get("/api/app/chat/history")).status).toBe(401);
   });
 
-  it("keeps how many photos came but never the photo, and sets an expiry 90 days out", async () => {
+  it("keeps the photos with the message, gives them back only to their owner, and sets an expiry 90 days out", async () => {
     const { t, cookie } = await chatApp();
-    const image = { mediaType: "image/jpeg", dataBase64: "AAAA" };
+    const image = { mediaType: "image/jpeg", dataBase64: Buffer.from("PHOTO-BYTES").toString("base64") };
     await talk(t, cookie, { message: "(fotó)", images: [image, image] });
     const rec = await t.store.listChat("sub-tester", 10);
     expect(rec[0]).toMatchObject({ role: "user", images: 2 });
-    expect(JSON.stringify(rec)).not.toContain("AAAA");
+    expect(rec[0]!.imageIds).toHaveLength(2);
     expect(rec[0]!.expireAt - NOW).toBe(90 * 24 * 3600 * 1000);
+    const hist = await t.http.get("/api/app/chat/history").set("cookie", cookie);
+    const id = hist.body.turns[0].imageIds[0] as string;
+    const got = await t.http.get(`/api/app/chat/image/${id}`).set("cookie", cookie);
+    expect(got.status).toBe(200);
+    expect(got.headers["content-type"]).toContain("image/jpeg");
+    expect(got.body.toString()).toBe("PHOTO-BYTES");
+    expect((await t.http.get(`/api/app/chat/image/${id}`)).status).toBe(401);
+    // Another person cannot read it.
+    t.google.codes.set("g-other", { sub: "sub-other", email: "other@example.com", accessToken: "at", expiresIn: 3600, grantedScopes: ["openid", "email"] });
+    const start = await t.http.get("/api/auth/start");
+    const state = new URL(String(start.headers["location"])).searchParams.get("state");
+    const cb = await t.http.get("/oauth/google/callback").query({ code: "g-other", state });
+    const other = String(cb.headers["set-cookie"]?.[0] ?? "").split(";")[0] ?? "";
+    expect((await t.http.get(`/api/app/chat/image/${id}`).set("cookie", other)).status).toBe(404);
+  });
+
+  it("counts a photo that is too big for a document but does not keep it", async () => {
+    const { t, cookie } = await chatApp();
+    await talk(t, cookie, { message: "(fotó)", images: [{ mediaType: "image/jpeg", dataBase64: "A".repeat(950_000) }] });
+    const rec = await t.store.listChat("sub-tester", 10);
+    expect(rec[0]).toMatchObject({ images: 1 });
+    expect(rec[0]!.imageIds).toBeUndefined();
   });
 
   it("is emptied with the whole history and with delete-my-data, for that person only", async () => {
     const { t, cookie } = await chatApp();
     await talk(t, cookie, { message: "Szia" });
     await t.store.putChat({ id: "x", userId: "someone-else", at: NOW, role: "user", text: "hi", expireAt: NOW + 1 });
+    await t.store.putChatImage({ id: "p1", userId: "someone-else", at: NOW, mediaType: "image/jpeg", dataBase64: "AA", expireAt: NOW + 1 });
     await t.http.post("/api/app/entries/delete-all").set("cookie", cookie).set(HEADER).send({});
     expect(await t.store.listChat("sub-tester", 10)).toEqual([]);
     await talk(t, cookie, { message: "Újra" });
     await t.store.deleteUserData("sub-tester");
     expect(await t.store.listChat("sub-tester", 10)).toEqual([]);
     expect(await t.store.listChat("someone-else", 10)).toHaveLength(1);
+    expect(await t.store.getChatImage("someone-else", "p1")).toBeDefined();
   });
 
   it("does not fail the chat when the save fails", async () => {

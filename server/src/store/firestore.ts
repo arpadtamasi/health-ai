@@ -1,7 +1,7 @@
 import { Firestore, Timestamp, type CollectionReference, type DocumentData } from "@google-cloud/firestore";
 import { AUTH_CODE_TTL_MS, AUTH_REQUEST_TTL_MS, RECONNECT_LINK_TTL_SECONDS } from "../auth/tokens.js";
 import type {
-  AllowEntry, AppPrefs, AppSettings, ChatRecord, Entry, AuthCode, AuthRequest, ClientRecord, FeedbackRecord, Grant, IntentRecord, ReconnectNonce, RefreshToken, Store,
+  AllowEntry, AppPrefs, AppSettings, ChatImage, ChatRecord, Entry, AuthCode, AuthRequest, ClientRecord, FeedbackRecord, Grant, IntentRecord, ReconnectNonce, RefreshToken, Store,
   TimeRange, User,
 } from "./types.js";
 
@@ -30,10 +30,12 @@ export const COLLECTIONS = {
 
 /** The chat messages of a person, a subcollection of the user document. */
 export const CHAT_COLLECTION = "chat";
+/** The photos of the chat, a subcollection of the user document too. */
+export const CHAT_IMAGES_COLLECTION = "chatImages";
 
 export const TTL_COLLECTIONS = [
   COLLECTIONS.authRequests, COLLECTIONS.authCodes, COLLECTIONS.refreshTokens, COLLECTIONS.reconnectNonces,
-  COLLECTIONS.feedback, COLLECTIONS.intents, COLLECTIONS.tokenUsage, CHAT_COLLECTION,
+  COLLECTIONS.feedback, COLLECTIONS.intents, COLLECTIONS.tokenUsage, CHAT_COLLECTION, CHAT_IMAGES_COLLECTION,
 ] as const;
 
 /** Collections whose documents carry a `userId`; `deleteUserData` empties them for one user. */
@@ -170,10 +172,19 @@ export class FirestoreStore implements Store {
     const snaps = await this.chat(userId).orderBy("at", "desc").limit(limit).get();
     return snaps.docs.map((d) => { const x = d.data(); return { ...x, expireAt: (x["expireAt"] as Timestamp).toMillis() } as ChatRecord; }).reverse();
   }
+  private chatImages(userId: string) { return this.col(COLLECTIONS.users).doc(userId).collection(CHAT_IMAGES_COLLECTION); }
+  async putChatImage(i: ChatImage) { await this.chatImages(i.userId).doc(i.id).set({ ...i, expireAt: expireAt(i.expireAt) }); }
+  async getChatImage(userId: string, id: string) {
+    const snap = await this.chatImages(userId).doc(id).get();
+    if (!snap.exists) return undefined;
+    const x = snap.data()!;
+    return { ...x, expireAt: (x["expireAt"] as Timestamp).toMillis() } as ChatImage;
+  }
   async deleteAllChat(userId: string) {
     const snaps = await this.chat(userId).get();
+    const images = await this.chatImages(userId).get();
     const writer = this.db.bulkWriter();
-    for (const d of snaps.docs) void writer.delete(d.ref);
+    for (const d of [...snaps.docs, ...images.docs]) void writer.delete(d.ref);
     await writer.close();
     return snaps.size;
   }
@@ -203,6 +214,7 @@ export class FirestoreStore implements Store {
     }
     for (const d of (await this.entries(userId).get()).docs) void writer.delete(d.ref);
     for (const d of (await this.chat(userId).get()).docs) void writer.delete(d.ref);
+    for (const d of (await this.chatImages(userId).get()).docs) void writer.delete(d.ref);
     void writer.delete(this.col(COLLECTIONS.users).doc(userId));
     await writer.close();
   }

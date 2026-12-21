@@ -164,11 +164,24 @@ export interface ChatRecord {
   at: number;
   role: "user" | "assistant";
   text?: string;
-  /** How many photos came with a user message; the photos themselves are not kept. */
+  /** How many photos came with a user message. */
   images?: number;
+  /** The ids of the photos that were kept (a photo too big for a document is counted but not kept). */
+  imageIds?: string[];
   /** The assistant's events (text, options, logged, updated, ...), as sent to the app. */
   events?: unknown[];
   usage?: { inputTokens: number; outputTokens: number };
+  /** Firestore TTL field. */
+  expireAt: number;
+}
+
+/** A photo sent in the chat, kept during the test with the message it came with (BR "The chat is kept during the test"). */
+export interface ChatImage {
+  id: string;
+  userId: string;
+  at: number;
+  mediaType: "image/jpeg" | "image/png" | "image/webp";
+  dataBase64: string;
   /** Firestore TTL field. */
   expireAt: number;
 }
@@ -240,6 +253,8 @@ export interface Store {
   /** The latest messages of one person, oldest first. */
   listChat(userId: string, limit: number): Promise<ChatRecord[]>;
   deleteAllChat(userId: string): Promise<number>;
+  putChatImage(image: ChatImage): Promise<void>;
+  getChatImage(userId: string, id: string): Promise<ChatImage | undefined>;
 
   /** Model tokens used by one user on one local day (the daily limit counts these). */
   getTokenUsage(userId: string, day: string): Promise<number>;

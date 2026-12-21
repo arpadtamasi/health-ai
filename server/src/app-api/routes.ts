@@ -71,6 +71,9 @@ const whatNowBody = z.object({ optionsText: z.string().max(2000).optional(), ima
   .refine((b) => b.optionsText || b.image, "Give a photo or a list of options.");
 
 /** How long the test keeps the chat: 90 days, like the testers' feedback. */
+/** The largest photo (base64 characters) kept with the chat: a Firestore document holds 1 MB. */
+const MAX_KEPT_PHOTO = 900_000;
+
 export const CHAT_RETENTION_MS = 90 * 24 * 3600 * 1000;
 
 const validZone = (z: string) => { try { new Intl.DateTimeFormat("en", { timeZone: z }); return true; } catch { return false; } };
@@ -318,9 +321,17 @@ export function appApiRouter(deps: AppApiDeps): Router {
     // photos), expire after the retention period, and go with the person's data when they delete it. A failed save never fails the chat.
     try {
       const at = deps.now();
-      const nImages = (body.data.images?.length ?? 0) + (body.data.image ? 1 : 0);
+      const photos = [...(body.data.images ?? []), ...(body.data.image ? [body.data.image] : [])];
       const expireAt = at + CHAT_RETENTION_MS;
-      await deps.store.putChat({ id: `${at}-1u`, userId, at, role: "user", text: body.data.message, ...(nImages ? { images: nImages } : {}), expireAt });
+      const imageIds: string[] = [];
+      for (const [i, p] of photos.entries()) {
+        // A document holds 1 MB: the app scales photos down, a photo that is still too big is counted but not kept.
+        if (p.dataBase64.length > MAX_KEPT_PHOTO) continue;
+        const id = `${at}-p${i}`;
+        await deps.store.putChatImage({ id, userId, at, mediaType: p.mediaType, dataBase64: p.dataBase64, expireAt });
+        imageIds.push(id);
+      }
+      await deps.store.putChat({ id: `${at}-1u`, userId, at, role: "user", text: body.data.message, ...(photos.length ? { images: photos.length } : {}), ...(imageIds.length ? { imageIds } : {}), expireAt });
       await deps.store.putChat({ id: `${at}-2a`, userId, at: at + 1, role: "assistant", events: result.events, usage: result.usage, expireAt });
     } catch { /* the chat itself went through */ }
     await budget.record(userId, dk, {
@@ -336,7 +347,18 @@ export function appApiRouter(deps: AppApiDeps): Router {
   router.get("/chat/history", async (req, res) => {
     const limit = Math.min(200, Math.max(1, Number(req.query["limit"]) || 60));
     const records = await deps.store.listChat(uid(req), limit);
-    res.json({ turns: records.map((r) => ({ role: r.role, at: r.at, ...(r.text !== undefined ? { text: r.text } : {}), ...(r.images ? { images: r.images } : {}), ...(r.events ? { events: r.events } : {}) })) });
+    res.json({ turns: records.map((r) => ({ role: r.role, at: r.at, ...(r.text !== undefined ? { text: r.text } : {}), ...(r.images ? { images: r.images } : {}), ...(r.imageIds?.length ? { imageIds: r.imageIds } : {}), ...(r.events ? { events: r.events } : {}) })) });
+  });
+
+  // A photo of the conversation, for the person it belongs to only (the session cookie decides).
+  router.get("/chat/image/:id", async (req, res) => {
+    const img = await deps.store.getChatImage(uid(req), String(req.params["id"]));
+    if (!img) {
+      res.status(404).json({ error: "not_found" });
+      return;
+    }
+    res.setHeader("cache-control", "private, max-age=86400");
+    res.type(img.mediaType).send(Buffer.from(img.dataBase64, "base64"));
   });
 
   // The notice and the consent are the person's own tap, never the model's: this ends the setup.
